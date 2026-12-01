@@ -2,7 +2,7 @@ import {initializeApp} from 'firebase/app';
 import {getAuth,GoogleAuthProvider,signInWithCredential,signOut} from 'firebase/auth';
 import {getFirestore,doc,getDoc,setDoc} from 'firebase/firestore';
 import {FirebaseAuthentication} from '@capacitor-firebase/authentication';
-import {Browser} from '@capacitor/browser';
+import {FileOpener} from '@capacitor-community/file-opener';
 import {Filesystem,Directory} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
 import {Capacitor} from '@capacitor/core';
@@ -56,7 +56,35 @@ async function checkUpdate(){try{
   if(!a||!newer(v,VERSION))return;
   const b=document.createElement('div');
   b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:50;background:#0f7b4f;color:#fff;padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top,0px));display:flex;justify-content:space-between;align-items:center';
-  b.innerHTML='<span>Update '+v+' available</span><button style="padding:8px 12px;border:0;border-radius:8px;font-weight:600">Update</button>';
-  b.querySelector('button').onclick=()=>Browser.open({url:a.browser_download_url});
+  b.innerHTML='<span id="um">Update '+v+' available</span><button style="padding:8px 12px;border:0;border-radius:8px;font-weight:600">Update</button>';
+  const btn=b.querySelector('button'),msg=b.querySelector('#um');
+  btn.onclick=()=>installUpdate(a.browser_download_url,v,btn,msg);
   document.body.appendChild(b);
 }catch(e){}}
+
+// downloads the APK inside the app (with progress) and opens the Android installer
+async function installUpdate(url,v,btn,msg){
+  if(!Capacitor.isNativePlatform())return;
+  btn.disabled=true;btn.textContent='...';msg.textContent='Downloading update '+v+'… 0%';
+  let h;
+  try{
+    h=await Filesystem.addListener('progress',p=>{
+      if(p.contentLength>0)msg.textContent='Downloading update '+v+'… '+Math.round(p.bytes/p.contentLength*100)+'%';
+      else msg.textContent='Downloading update '+v+'… '+(p.bytes/1048576).toFixed(1)+' MB'});
+    const r=await Filesystem.downloadFile({url,path:'kirana-update.apk',directory:Directory.Cache,progress:true});
+    await h.remove();h=null;
+    let path=r.path;
+    if(!path){const u=await Filesystem.getUri({path:'kirana-update.apk',directory:Directory.Cache});path=u.uri}
+    msg.textContent='Download complete. Tap Install.';
+    btn.disabled=false;btn.textContent='Install';
+    const open=async()=>{try{await FileOpener.open({filePath:path,contentType:'application/vnd.android.package-archive'})}
+      catch(e){msg.textContent='Could not open installer: '+(e.message||e)}};
+    btn.onclick=open;
+    await open();
+  }catch(e){
+    if(h)try{await h.remove()}catch(_){}
+    msg.textContent='Download failed. Check internet and retry.';
+    btn.disabled=false;btn.textContent='Retry';
+    btn.onclick=()=>installUpdate(url,v,btn,msg);
+  }
+}
