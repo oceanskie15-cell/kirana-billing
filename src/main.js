@@ -3,6 +3,9 @@ import {getAuth,GoogleAuthProvider,signInWithCredential,signOut} from 'firebase/
 import {getFirestore,doc,getDoc,setDoc} from 'firebase/firestore';
 import {FirebaseAuthentication} from '@capacitor-firebase/authentication';
 import {Browser} from '@capacitor/browser';
+import {Filesystem,Directory} from '@capacitor/filesystem';
+import {Share} from '@capacitor/share';
+import {Capacitor} from '@capacitor/core';
 import {firebaseConfig,REPO} from './config.js';
 
 // barcode reader (EAN/UPC/QR) for the Android WebView, which has no built-in BarcodeDetector
@@ -10,6 +13,10 @@ window.zxReady=import('@zxing/library').then(z=>{window.ZXing=z}).catch(()=>{});
 const VERSION=__APP_VERSION__;
 const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
 window.appVersion=VERSION;
+// saves the receipt PDF to the app cache and opens the Android share sheet (WhatsApp, Drive, Print…)
+if(Capacitor.isNativePlatform())window.nativeSharePdf=async(b64,name,title)=>{
+  const f=await Filesystem.writeFile({path:name,data:b64,directory:Directory.Cache});
+  await Share.share({title,files:[f.uri],dialogTitle:'Share receipt'})};
 let uid=null,timer;
 
 const root=document.createElement('div');
