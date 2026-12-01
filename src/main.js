@@ -5,6 +5,8 @@ import {FirebaseAuthentication} from '@capacitor-firebase/authentication';
 import {Browser} from '@capacitor/browser';
 import {firebaseConfig,REPO} from './config.js';
 
+// barcode reader (EAN/UPC/QR) for the Android WebView, which has no built-in BarcodeDetector
+window.zxReady=import('@zxing/library').then(z=>{window.ZXing=z}).catch(()=>{});
 const VERSION=__APP_VERSION__;
 const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
 window.appVersion=VERSION;
