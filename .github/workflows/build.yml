@@ -37,6 +37,6 @@ jobs:
           echo "$KS" | base64 -d > ks.jks
           $BT/zipalign -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
           $BT/apksigner sign --ks ks.jks --ks-pass pass:$KP --key-pass pass:$KP --ks-key-alias $KA --out kirana-$TAG.apk aligned.apk
-      - run: gh release create $TAG kirana-$TAG.apk --generate-notes
+      - run: gh release upload $TAG kirana-$TAG.apk --clobber || gh release create $TAG kirana-$TAG.apk --generate-notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
