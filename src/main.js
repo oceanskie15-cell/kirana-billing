@@ -2,15 +2,16 @@ import {initializeApp} from 'firebase/app';
 import {getAuth,GoogleAuthProvider,signInWithCredential,signOut} from 'firebase/auth';
 import {getFirestore,doc,getDoc,setDoc} from 'firebase/firestore';
 import {FirebaseAuthentication} from '@capacitor-firebase/authentication';
-import {FileOpener} from '@capacitor-community/file-opener';
 import {Filesystem,Directory} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
-import {Capacitor} from '@capacitor/core';
+import {Capacitor,registerPlugin} from '@capacitor/core';
 import {firebaseConfig,REPO} from './config.js';
 
 // barcode reader (EAN/UPC/QR) for the Android WebView, which has no built-in BarcodeDetector
 window.zxReady=import('@zxing/library').then(z=>{window.ZXing=z}).catch(()=>{});
 const VERSION=__APP_VERSION__;
+// tiny native plugin (created in the GitHub build) that opens the Android APK installer
+const ApkInstaller=registerPlugin('ApkInstaller');
 const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
 window.appVersion=VERSION;
 // saves the receipt PDF to the app cache and opens the Android share sheet (WhatsApp, Drive, Print…)
@@ -77,7 +78,7 @@ async function installUpdate(url,v,btn,msg){
     if(!path){const u=await Filesystem.getUri({path:'kirana-update.apk',directory:Directory.Cache});path=u.uri}
     msg.textContent='Download complete. Tap Install.';
     btn.disabled=false;btn.textContent='Install';
-    const open=async()=>{try{await FileOpener.open({filePath:path,contentType:'application/vnd.android.package-archive'})}
+    const open=async()=>{try{await ApkInstaller.install({path})}
       catch(e){msg.textContent='Could not open installer: '+(e.message||e)}};
     btn.onclick=open;
     await open();
