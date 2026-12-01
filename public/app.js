@@ -19,7 +19,7 @@ function render(){nav();({bill:rBill,items:rItems,hist:rHist,set:rSet})[tab]()}
 
 /* ---------- BILL ---------- */
 function rBill(){
- const res=q?items.filter(i=>i.name.toLowerCase().includes(q.toLowerCase())||i.code===q).slice(0,6):[];
+ const res=q?items.filter(i=>i.name.toLowerCase().includes(q.toLowerCase())||(i.code&&sameCode(i.code,q))).slice(0,6):[];
  $('#app').innerHTML=`<h2>${esc(cfg.shop)}</h2>
  <button class="b full" onclick="scanBill()">📷 Scan product QR</button>
  <div class="card" style="margin-top:10px"><input id="srch" placeholder="Search item or loose item…" value="${esc(q)}" oninput="q=this.value;rRes()">
@@ -28,7 +28,7 @@ function rBill(){
  rRes();rCart();
 }
 function rRes(){const el=$('#res');if(!el)return;
- const r=q?items.filter(i=>i.name.toLowerCase().includes(q.toLowerCase())||i.code===q).slice(0,6):[];
+ const r=q?items.filter(i=>i.name.toLowerCase().includes(q.toLowerCase())||(i.code&&sameCode(i.code,q))).slice(0,6):[];
  el.innerHTML=r.map(i=>`<div class="li"><div>${esc(i.name)}<div class="mu">${R(i.price)} / ${i.unit}</div></div><button class="b sm" onclick="pick(${i.id})">Add</button></div>`).join('')||(q?'<div class="mu">No match. Add it in Items tab.</div>':'')}
 function rCart(){const el=$('#cart');if(!el)return;
  if(!cart.length){el.innerHTML='<div class="mu">No items yet. Scan or search to add.</div>';return}
@@ -47,23 +47,79 @@ function pick(id){const it=items.find(i=>i.id===id);
  <div class="row"><button class="b s" onclick="mdl('')">Cancel</button><button class="b" onclick="const v=parseFloat($('#qty').value);if(v>0){addCart(items.find(i=>i.id===${id}),v);q='';mdl('');rBill()}">Add</button></div>`);
  setTimeout(()=>$('#qty')&&$('#qty').focus(),50)}
 
+/* ---------- ONLINE PRODUCT LOOKUP ---------- */
+const sameCode=(a,b)=>a===b||(/^\d+$/.test(a)&&/^\d+$/.test(b)&&a.replace(/^0+/,'')===b.replace(/^0+/,''));
+async function lookupProduct(code){
+ const c=String(code).trim();if(!/^\d{6,14}$/.test(c))return null;
+ const ids=c.length===12?['0'+c,c]:[c];
+ for(const host of ['world.openfoodfacts.org','world.openbeautyfacts.org','world.openproductsfacts.org'])
+  for(const id of ids){
+   try{const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),6000);
+    const r=await fetch(`https://${host}/api/v2/product/${id}.json?fields=product_name,product_name_en,generic_name,brands,quantity`,{signal:ctl.signal});
+    clearTimeout(t);const j=await r.json();
+    if(j.status===1&&j.product){const p=j.product;
+     let n=(p.product_name||p.product_name_en||p.generic_name||'').trim();const b=(p.brands||'').split(',')[0].trim();
+     if(!n&&!b)continue;
+     if(b&&!n.toLowerCase().includes(b.toLowerCase()))n=(b+' '+n).trim();
+     if(p.quantity&&!n.toLowerCase().includes(String(p.quantity).toLowerCase()))n+=' '+p.quantity;
+     return{name:n.trim()}}
+   }catch(e){}}
+ return null}
+
+/* new, unknown barcode: look it up online, shopkeeper only types the price once */
+async function newProduct(code){
+ paused=true;
+ const box=document.createElement('div');box.className='ov';box.style.zIndex=20;
+ box.innerHTML=`<div class="md"><h3>New product</h3><div class="mu" id="npm">Looking up online…</div>
+  <div class="mu">Code ${esc(code)}</div>
+  <input id="npn" placeholder="Product name">
+  <div class="row"><input id="npp" type="number" step="any" inputmode="decimal" placeholder="Price ₹"><select id="npu"><option value="pc">per piece</option><option value="kg">per kg</option><option value="L">per litre</option></select></div>
+  <div class="row"><button class="b s" id="npx">Skip</button><button class="b" id="nps">Save &amp; add to bill</button></div></div>`;
+ document.body.appendChild(box);
+ const close=()=>{box.remove();paused=false};
+ box.querySelector('#npx').onclick=close;
+ box.querySelector('#nps').onclick=()=>{
+  const name=box.querySelector('#npn').value.trim(),price=parseFloat(box.querySelector('#npp').value),unit=box.querySelector('#npu').value;
+  if(!name||!(price>=0)){box.querySelector('#npm').textContent='Enter the name and price';return}
+  const it={id:Date.now(),name,price,unit,code};items.push(it);save();
+  if(unit==='pc')addCart(it,1);
+  const m=$('#smsg');if(m)m.textContent='Saved: '+name+(unit==='pc'?' — added ✓ — scan next':' — set quantity from search');
+  close()};
+ setTimeout(()=>{const e=box.querySelector('#npp');e&&e.focus()},50);
+ const info=await lookupProduct(code),m=box.querySelector('#npm');
+ if(!m)return;
+ if(info){const n=box.querySelector('#npn');if(!n.value)n.value=info.name;m.textContent='Found online ✓ — just enter the price'}
+ else m.textContent='Not found online — type the name once, next time it is saved'}
+
 /* ---------- SCANNER ---------- */
-let stream=null,scanning=false;
+let stream=null,scanning=false,paused=false,zr=null;
+function zxDecode(cv){const Z=window.ZXing;if(!Z)return null;
+ try{if(!zr){zr=new Z.MultiFormatReader();const h=new Map(),F=Z.BarcodeFormat;
+   h.set(Z.DecodeHintType.POSSIBLE_FORMATS,[F.QR_CODE,F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.CODE_39]);
+   h.set(Z.DecodeHintType.TRY_HARDER,true);zr.setHints(h)}
+  return zr.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(cv)))).getText()}catch(e){return null}}
 function stopScan(){scanning=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}mdl('')}
 async function startScan(onCode,title,keep){
+ paused=false;
  mdl(`<h3>${title}</h3><video id="vid" playsinline muted></video><div id="smsg" class="mu" style="margin:8px 0"></div>
  <div class="row"><input id="man" placeholder="Or type code"><button class="b fit" onclick="const v=$('#man').value.trim();if(v){onCodeCb(v)}">OK</button></div>
  <button class="b s full" onclick="stopScan()">Close</button>`);
  window.onCodeCb=c=>{onCode(c);if(!keep)stopScan()};
  try{
+  if(!('BarcodeDetector' in window)&&window.zxReady)await window.zxReady;
   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});
   const v=$('#vid');v.srcObject=stream;await v.play();scanning=true;
-  const det=('BarcodeDetector' in window)?new BarcodeDetector({formats:['qr_code','ean_13','code_128']}):null;
+  const det=('BarcodeDetector' in window)?new BarcodeDetector({formats:['qr_code','ean_13','ean_8','upc_a','upc_e','code_128','code_39']}):null;
   const cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});let last='',lt=0;
-  const tick=async()=>{if(!scanning)return;let code=null;
+  let lastDec=0;
+  const tick=async()=>{if(!scanning)return;if(paused){requestAnimationFrame(tick);return}let code=null;
    try{if(v.videoWidth){
     if(det){const r=await det.detect(v);if(r[0])code=r[0].rawValue}
-    else if(window.jsQR){cv.width=v.videoWidth;cv.height=v.videoHeight;cx.drawImage(v,0,0);const d=cx.getImageData(0,0,cv.width,cv.height);const r=jsQR(d.data,d.width,d.height);if(r)code=r.data}}}catch(e){}
+    else if(window.ZXing||window.jsQR){const t=Date.now();
+     if(t-lastDec>140){lastDec=t;const w=Math.min(v.videoWidth,960),h=Math.round(v.videoHeight*w/v.videoWidth);
+      cv.width=w;cv.height=h;cx.drawImage(v,0,0,w,h);
+      if(window.ZXing)code=zxDecode(cv);
+      else{const d=cx.getImageData(0,0,w,h);const r=jsQR(d.data,w,h);if(r)code=r.data}}}}}catch(e){}
    const now=Date.now();
    if(code&&(code!==last||now-lt>2500)){last=code;lt=now;if(navigator.vibrate)navigator.vibrate(60);onCodeCb(code);if(!scanning)return}
    requestAnimationFrame(tick)};
@@ -71,9 +127,9 @@ async function startScan(onCode,title,keep){
  }catch(e){const m=$('#smsg');if(m)m.textContent='Camera not available here. Allow camera access, or type the code below.'}
 }
 function scanBill(){startScan(code=>{
- const it=items.find(i=>i.code&&i.code===code);const m=$('#smsg');
+ const it=items.find(i=>i.code&&sameCode(i.code,code));const m=$('#smsg');
  if(it){addCart(it,1);if(m)m.textContent='Added: '+it.name+' ✓ — scan next'}
- else if(m)m.textContent='Unknown code: '+code+'. Add it in Items tab.'},'Scan products',true)}
+ else newProduct(code)},'Scan products',true)}
 
 /* ---------- CHECKOUT ---------- */
 function checkout(){
@@ -110,12 +166,16 @@ function rItems(){
  $('#app').innerHTML=`<h2>Items &amp; prices</h2>
  <div class="card"><h3>Add / update item</h3>
  <input id="n" placeholder="Item name"><div class="row"><input id="p" type="number" step="any" placeholder="Price ₹"><select id="u"><option value="pc">per piece (packed)</option><option value="kg">per kg (loose)</option><option value="L">per litre (loose)</option></select></div>
- <div class="row"><input id="c" placeholder="QR code (for packed items)"><button class="b s fit" onclick="startScan(c=>{$('#c')&&0;window._c=c;mdl('');rItems();$('#c').value=c},'Scan QR to link',false)">📷</button></div>
+ <div class="row"><input id="c" placeholder="QR code (for packed items)"><button class="b s fit" onclick="linkScan()">📷</button></div>
  <button class="b full" onclick="addItem()">Save item</button></div>
  <div class="card">${items.map(i=>`<div class="li"><div>${esc(i.name)}<div class="mu">${R(i.price)} / ${i.unit}${i.code?' · QR '+esc(i.code):''}</div></div>
  <div class="row fit"><button class="b s sm" onclick="editP(${i.id})">Price</button><button class="b d sm" onclick="items=items.filter(x=>x.id!==${i.id});save();rItems()">✕</button></div></div>`).join('')||'<div class="mu">No items</div>'}</div>`}
+function linkScan(){startScan(async c=>{
+ const ex=items.find(i=>i.code&&sameCode(i.code,c));rItems();$('#c').value=c;
+ if(ex){$('#n').value=ex.name;$('#p').value=ex.price;$('#u').value=ex.unit;return}
+ const info=await lookupProduct(c),n=$('#n');if(info&&n&&!n.value)n.value=info.name},'Scan code to link',false)}
 function addItem(){const name=$('#n').value.trim(),price=parseFloat($('#p').value),unit=$('#u').value,code=$('#c').value.trim();
- if(!name||!(price>=0))return;const e=code&&items.find(i=>i.code===code);
+ if(!name||!(price>=0))return;const e=code&&items.find(i=>sameCode(i.code,code));
  if(e){e.name=name;e.price=price;e.unit=unit}else items.push({id:Date.now(),name,price,unit,code});save();rItems()}
 function editP(id){const it=items.find(i=>i.id===id);
  mdl(`<h3>${esc(it.name)}</h3><input id="np" type="number" step="any" value="${it.price}">
