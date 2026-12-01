@@ -26,6 +26,57 @@ jobs:
           echo "$GSJ" | base64 -d > android/app/google-services.json
           sed -i "s/versionCode 1/versionCode $GITHUB_RUN_NUMBER/; s/versionName \"1.0\"/versionName \"${TAG#v}\"/" android/app/build.gradle
           sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application#' android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/java/com/kirana/billing android/app/src/main/res/xml
+          cat > android/app/src/main/java/com/kirana/billing/ApkInstaller.java <<'EOF'
+          package com.kirana.billing;
+          import android.content.Intent;
+          import android.net.Uri;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.File;
+          @CapacitorPlugin(name = "ApkInstaller")
+          public class ApkInstaller extends Plugin {
+            @PluginMethod
+            public void install(PluginCall call) {
+              String path = call.getString("path");
+              if (path == null) { call.reject("path required"); return; }
+              if (path.startsWith("file://")) path = path.substring(7);
+              File f = new File(path);
+              if (!f.exists()) { call.reject("file not found"); return; }
+              try {
+                Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(uri, "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(i);
+                call.resolve();
+              } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+            }
+          }
+          EOF
+          cat > android/app/src/main/java/com/kirana/billing/MainActivity.java <<'EOF'
+          package com.kirana.billing;
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+          public class MainActivity extends BridgeActivity {
+            @Override
+            public void onCreate(Bundle savedInstanceState) {
+              registerPlugin(ApkInstaller.class);
+              super.onCreate(savedInstanceState);
+            }
+          }
+          EOF
+          cat > android/app/src/main/res/xml/file_paths.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+            <external-path name="my_images" path="." />
+            <cache-path name="my_cache_images" path="." />
+            <files-path name="my_files" path="." />
+          </paths>
+          EOF
           npx cap sync android
       - run: cd android && ./gradlew assembleRelease
       - name: Sign APK
