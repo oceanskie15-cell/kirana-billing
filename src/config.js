@@ -1,4 +1,10 @@
-// Firebase console > Project settings > Your apps > Web app > SDK config
-export const firebaseConfig={apiKey:'PASTE',authDomain:'PASTE.firebaseapp.com',projectId:'PASTE',appId:'PASTE'};
-// Your GitHub repo, used to look for new releases
-export const REPO='YOUR_GITHUB_USERNAME/kirana-billing';
+export const firebaseConfig = {
+  apiKey: "AIzaSyDGqzaGjw0vWGePMtZ_cs1TYZv1Do-87d8",
+  authDomain: "kirana-app-4c832.firebaseapp.com",
+  projectId: "kirana-app-4c832",
+  storageBucket: "kirana-app-4c832.firebasestorage.app",
+  messagingSenderId: "947958460224",
+  appId: "1:947958460224:web:b8ac738637da37349914a5"
+};
+
+export const REPO = "oceanskie15-cell/kirana-billing";
